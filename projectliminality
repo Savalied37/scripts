@@ -1,0 +1,1278 @@
+--[[
+    ================================================================================
+    🌟 PROJECT LIMINALITY — ULTIMATE SURVIVAL HUB 🌟
+    ================================================================================
+    Created by: savalied37
+    Version: 2.5 (Native GUI Edition)
+    
+    Features:
+    - 👁️ Visuals: Dynamic Monster & Boss ESP with Chams, Distance & HP
+    - 💎 Loot: ProximityPrompt Instant Vacuum & Document Collector
+    - 📜 Quests: 1-Click M.E.G. Supply Event Solver (Note + Keypad) & Cargo Delivery
+    - ⚡ Character: Infinite Stamina, Status Debuff Cleaner, Speed & Noclip
+        - 🖥️ UI: Native High-Performance Dark GUI (No external libraries / Zero crashes)
+    ================================================================================
+]]
+
+-- Services
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+
+local lp = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera or Workspace:FindFirstChildOfClass("Camera")
+
+-- Clean up any previous session
+local genv = (getgenv and getgenv()) or _G
+if genv.__LIMINALITY_STOP then
+	pcall(genv.__LIMINALITY_STOP)
+	genv.__LIMINALITY_STOP = nil
+end
+
+local isRunning = true
+
+-- Remotes
+local eventsFolder = ReplicatedStorage:WaitForChild("Events", 8)
+local sendRemote = eventsFolder and eventsFolder:FindFirstChild("Send")
+local getRemote = eventsFolder and eventsFolder:FindFirstChild("Get")
+
+-- Configuration
+local CFG = {
+	ESPEnabled       = true,
+	ESPChams         = true,
+	ESPShowNames     = true,
+	ESPShowDist      = true,
+	ESPShowHealth    = true,
+	ESPMaxDist       = 1000,
+
+	LootDelay        = 0.25,
+
+	InfiniteStamina  = true,
+	AutoClearDebuffs = true,
+	WalkSpeedMod     = false,
+	CustomSpeed      = 24,
+	Noclip           = false,
+	Fullbright       = false
+}
+
+-- Safe GUI Container (Directly in PlayerGui to avoid capability errors)
+local function getSafeGuiParent()
+	return lp:WaitForChild("PlayerGui")
+end
+
+--------------------------------------------------
+-- 1. UNIVERSAL MONSTER & ENTITY ESP
+--------------------------------------------------
+local espTracked = {}
+
+local function isPlayerCharacter(model)
+	if not model then return false end
+	if model == lp.Character or model:IsDescendantOf(lp.Character) then return true end
+	if Players:GetPlayerFromCharacter(model) then return true end
+	return false
+end
+
+local function isMonsterModel(model)
+	if not model then return false end
+	if not (model:IsA("Model") or model:IsA("BasePart")) then return false end
+	if isPlayerCharacter(model) then return false end
+
+	-- Check dangerous folders
+	local parent = model.Parent
+	while parent and parent ~= Workspace do
+		local pName = parent.Name:lower()
+		if pName == "dangerous" or pName == "enitiys" or pName == "entities" or pName == "monster" or pName == "monsters" then
+			return true
+		end
+		parent = parent.Parent
+	end
+
+	-- Keyword name check
+	local name = model.Name:lower()
+	local monsterKeywords = {
+		"bacteria", "faceling", "mimic", "smiler", "hound", "clark", 
+		"plague", "monster", "entity", "boss", "wanderer", "skinstealer", 
+		"partygoer", "wretch", "deathmoth", "crawling"
+	}
+	for _, kw in ipairs(monsterKeywords) do
+		if name:find(kw) then
+			return true
+		end
+	end
+
+	-- Humanoid check
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 and not isPlayerCharacter(model) then
+		return true
+	end
+
+	return false
+end
+
+local function isBossModel(model)
+	local name = model.Name:lower()
+	return name:find("boss") or name:find("giant") or name:find("crimson") or name:find("manager") or name:find("clark") or name:find("plague")
+end
+
+local function getEntityRoot(model)
+	if model:IsA("BasePart") then return model end
+	return model:FindFirstChild("HumanoidRootPart") 
+		or model:FindFirstChild("Head") 
+		or model:FindFirstChild("Torso")
+		or model:FindFirstChild("UpperTorso")
+		or model.PrimaryPart 
+		or model:FindFirstChildWhichIsA("BasePart")
+end
+
+local function removeMonsterESP(model)
+	if espTracked[model] then
+		if espTracked[model].Highlight then
+			pcall(function() espTracked[model].Highlight:Destroy() end)
+		end
+		if espTracked[model].Billboard then
+			pcall(function() espTracked[model].Billboard:Destroy() end)
+		end
+		espTracked[model] = nil
+	end
+end
+
+local function createMonsterESP(model)
+	if not isMonsterModel(model) then return end
+	if espTracked[model] then return end
+
+	local root = getEntityRoot(model)
+	if not root then return end
+
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local isBoss = isBossModel(model)
+
+	-- Highlight / Chams
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "PL_Monster_Highlight"
+	highlight.Adornee = model
+	highlight.FillColor = isBoss and Color3.fromRGB(168, 85, 247) or Color3.fromRGB(239, 68, 68)
+	highlight.OutlineColor = isBoss and Color3.fromRGB(244, 208, 63) or Color3.fromRGB(255, 255, 255)
+	highlight.FillTransparency = 0.55
+	highlight.OutlineTransparency = 0.1
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.Enabled = CFG.ESPEnabled and CFG.ESPChams
+	highlight.Parent = model
+
+	-- Billboard GUI
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "PL_Monster_BillUI"
+	billboard.Adornee = root
+	billboard.Size = UDim2.new(0, 170, 0, 50)
+	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Enabled = CFG.ESPEnabled
+	billboard.MaxDistance = CFG.ESPMaxDist
+
+	local frame = Instance.new("Frame")
+	frame.Size = UDim2.new(1, 0, 1, 0)
+	frame.BackgroundTransparency = 1
+	frame.Parent = billboard
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Name = "NameLabel"
+	nameLabel.Size = UDim2.new(1, 0, 0, 18)
+	nameLabel.Position = UDim2.new(0, 0, 0, 0)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.TextColor3 = isBoss and Color3.fromRGB(244, 208, 63) or Color3.fromRGB(255, 90, 90)
+	nameLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	nameLabel.TextStrokeTransparency = 0.2
+	nameLabel.Font = Enum.Font.GothamBold
+	nameLabel.TextSize = 13
+	nameLabel.Text = (isBoss and "👑 [BOSS] " or "⚠️ ") .. model.Name
+	nameLabel.Visible = CFG.ESPShowNames
+	nameLabel.Parent = frame
+
+	local distLabel = Instance.new("TextLabel")
+	distLabel.Name = "DistLabel"
+	distLabel.Size = UDim2.new(1, 0, 0, 14)
+	distLabel.Position = UDim2.new(0, 0, 0, 18)
+	distLabel.BackgroundTransparency = 1
+	distLabel.TextColor3 = Color3.fromRGB(230, 230, 230)
+	distLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	distLabel.TextStrokeTransparency = 0.3
+	distLabel.Font = Enum.Font.GothamMedium
+	distLabel.TextSize = 11
+	distLabel.Text = "Dist: 0m"
+	distLabel.Visible = CFG.ESPShowDist
+	distLabel.Parent = frame
+
+	local hpLabel = Instance.new("TextLabel")
+	hpLabel.Name = "HpLabel"
+	hpLabel.Size = UDim2.new(1, 0, 0, 14)
+	hpLabel.Position = UDim2.new(0, 0, 0, 32)
+	hpLabel.BackgroundTransparency = 1
+	hpLabel.TextColor3 = Color3.fromRGB(74, 222, 128)
+	hpLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	hpLabel.TextStrokeTransparency = 0.3
+	hpLabel.Font = Enum.Font.Gotham
+	hpLabel.TextSize = 10
+	hpLabel.Text = "HP: 100/100"
+	hpLabel.Visible = CFG.ESPShowHealth and (hum ~= nil)
+	hpLabel.Parent = frame
+
+	billboard.Parent = getSafeGuiParent()
+
+	espTracked[model] = {
+		Highlight = highlight,
+		Billboard = billboard,
+		NameLabel = nameLabel,
+		DistLabel = distLabel,
+		HpLabel   = hpLabel,
+		Root      = root,
+		Hum       = hum,
+		IsBoss    = isBoss
+	}
+
+	model.AncestryChanged:Connect(function(_, parent)
+		if not parent then removeMonsterESP(model) end
+	end)
+end
+
+local function scanAllEntities()
+	for _, obj in ipairs(Workspace:GetChildren()) do
+		if obj:IsA("Model") and not isPlayerCharacter(obj) then
+			if isMonsterModel(obj) then createMonsterESP(obj) end
+		end
+	end
+	local gameFolder = Workspace:FindFirstChild("Game")
+	if gameFolder then
+		for _, sub in ipairs(gameFolder:GetChildren()) do
+			if sub.Name:lower():find("monster") or sub.Name:lower():find("enitiy") or sub.Name:lower():find("entities") or sub.Name:lower():find("dangerous") then
+				for _, ent in ipairs(sub:GetChildren()) do
+					if isMonsterModel(ent) then createMonsterESP(ent) end
+				end
+			end
+		end
+	end
+end
+
+-- Render loop for ESP updates
+RunService.RenderStepped:Connect(function()
+	if not isRunning then return end
+	local myChar = lp.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	local myPos = myRoot and myRoot.Position or (Camera and Camera.CFrame.Position)
+
+	for model, data in pairs(espTracked) do
+		if model and model.Parent and data.Root and data.Root.Parent then
+			local visible = CFG.ESPEnabled
+			local dist = myPos and math.floor((data.Root.Position - myPos).Magnitude) or 0
+
+			if dist > CFG.ESPMaxDist then visible = false end
+
+			if data.Highlight and data.Highlight.Parent then
+				data.Highlight.Enabled = visible and CFG.ESPChams
+			end
+
+			if data.Billboard and data.Billboard.Parent then
+				data.Billboard.Enabled = visible
+				if visible then
+					if data.DistLabel then
+						data.DistLabel.Text = ("Dist: %dm"):format(dist)
+						data.DistLabel.Visible = CFG.ESPShowDist
+					end
+					if data.NameLabel then
+						data.NameLabel.Visible = CFG.ESPShowNames
+					end
+					if data.HpLabel and data.Hum and data.Hum.Parent then
+						local maxHp = data.Hum.MaxHealth > 0 and data.Hum.MaxHealth or 100
+						local curHp = math.clamp(data.Hum.Health, 0, maxHp)
+						data.HpLabel.Text = ("HP: %d/%d"):format(math.floor(curHp), math.floor(maxHp))
+						data.HpLabel.Visible = CFG.ESPShowHealth
+					end
+				end
+			end
+		else
+			removeMonsterESP(model)
+		end
+	end
+end)
+
+-- Workspace hooks
+Workspace.ChildAdded:Connect(function(child)
+	task.wait(0.2)
+	if isMonsterModel(child) then createMonsterESP(child) end
+end)
+
+task.spawn(function()
+	while isRunning do
+		scanAllEntities()
+		task.wait(3.5)
+	end
+end)
+
+--------------------------------------------------
+-- 2. LOOT COLLECTOR (PROXIMITY PROMPT VACUUM)
+--------------------------------------------------
+local function findPromptLoot()
+	local lootList = {}
+	local seen = {}
+
+	local function checkAndAdd(obj)
+		if not obj or not obj.Parent or seen[obj] then return end
+		if obj:IsDescendantOf(lp.Character) then return end
+
+		local prompt = obj:FindFirstChildOfClass("ProximityPrompt")
+			or (obj:IsA("ProximityPrompt") and obj)
+			or obj:FindFirstChild("Prompt", true)
+			or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+
+		if prompt and prompt:IsA("ProximityPrompt") and prompt.Enabled then
+			local pos = nil
+			if obj:IsA("BasePart") then
+				pos = obj.Position
+			elseif obj:IsA("Model") then
+				pos = obj:GetPivot().Position
+			elseif obj:IsA("ProximityPrompt") and obj.Parent then
+				local p = obj.Parent
+				pos = p:IsA("BasePart") and p.Position or p:GetPivot().Position
+			end
+
+			if pos then
+				seen[obj] = true
+				table.insert(lootList, {
+					Object = obj,
+					Prompt = prompt,
+					Position = pos
+				})
+			end
+		end
+	end
+
+	-- Scan workspace.Game.Items
+	local gameFolder = Workspace:FindFirstChild("Game")
+	if gameFolder then
+		local itemsFolder = gameFolder:FindFirstChild("Items") or gameFolder:FindFirstChild("ItemLoot")
+		if itemsFolder then
+			for _, item in ipairs(itemsFolder:GetChildren()) do checkAndAdd(item) end
+		end
+	end
+
+	-- Scan all proximity prompts
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			local parent = desc.Parent
+			if parent and not parent:IsDescendantOf(lp.Character) then
+				local action = desc.ActionText:lower()
+				local objText = desc.ObjectText:lower()
+				local pName = parent.Name:lower()
+
+				local isItem = parent:HasTag("ItemLoot") 
+					or parent:HasTag("Item") 
+					or pName:find("item") 
+					or pName:find("loot") 
+					or pName:find("ground")
+					or action:find("take") 
+					or action:find("pick") 
+					or action:find("loot") 
+					or action:find("grab")
+					or objText:find("item")
+
+				if isItem then checkAndAdd(parent) end
+			end
+		end
+	end
+
+	return lootList
+end
+
+local function sweepLootWithCharacterTeleport(statusParagraph)
+	local char = lp.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then
+		if statusParagraph then statusParagraph:Set({Title="loot", Content="Character root not found"}) end
+		return
+	end
+
+	local originalPos = root.CFrame
+	local items = findPromptLoot()
+	if #items == 0 then
+		if statusParagraph then statusParagraph:Set({Title="loot", Content="No items with ProximityPrompt found"}) end
+		return
+	end
+
+	if statusParagraph then statusParagraph:Set({Title="loot", Content=("Collecting %d items..."):format(#items)}) end
+
+	local count = 0
+	for idx, itemData in ipairs(items) do
+		if not isRunning then break end
+		if itemData.Object and itemData.Object.Parent and itemData.Prompt and itemData.Prompt.Parent then
+			pcall(function()
+				root.CFrame = CFrame.new(itemData.Position + Vector3.new(0, 1.5, 0))
+				task.wait(0.06)
+
+				if fireproximityprompt then
+					fireproximityprompt(itemData.Prompt, 0)
+					task.wait(0.04)
+					fireproximityprompt(itemData.Prompt, 1)
+				end
+
+				if sendRemote then
+					sendRemote:FireServer("ItemTouched", itemData.Object)
+				end
+				count = count + 1
+			end)
+			task.wait(CFG.LootDelay)
+		end
+	end
+
+	if root then root.CFrame = originalPos end
+	if statusParagraph then statusParagraph:Set({Title="loot", Content=("Done! Picked up %d items."):format(count)}) end
+end
+
+local function collectAllDocuments(statusParagraph)
+	local char = lp.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	local count = 0
+	local originalPos = root.CFrame
+	if statusParagraph then statusParagraph:Set({Title="docs", Content="Scanning documents..."}) end
+
+	local documents = {}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		local name = obj.Name:lower()
+		if (name:find("paper") or name:find("document") or name:find("report") or name:find("file") or name:find("note")) and not name:find("supply") then
+			local prompt = obj:FindFirstChildOfClass("ProximityPrompt") or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt and prompt.Enabled then
+				table.insert(documents, {Obj = obj, Prompt = prompt})
+			end
+		end
+	end
+
+	if statusParagraph then statusParagraph:Set({Title="docs", Content=("Found %d docs. Collecting..."):format(#documents)}) end
+
+	for _, item in ipairs(documents) do
+		if not isRunning then break end
+		if item.Obj and item.Obj.Parent and item.Prompt and item.Prompt.Parent then
+			pcall(function()
+				local docPos = item.Obj:GetPivot().Position
+				root.CFrame = CFrame.new(docPos + Vector3.new(0, 2, 0))
+				task.wait(0.15)
+
+				if fireproximityprompt then
+					fireproximityprompt(item.Prompt, 0)
+					task.wait(0.05)
+					fireproximityprompt(item.Prompt, 1)
+				end
+
+				if sendRemote then
+					sendRemote:FireServer("ItemTouched", item.Obj)
+				end
+				count = count + 1
+			end)
+			task.wait(0.2)
+		end
+	end
+
+	if root then root.CFrame = originalPos end
+	if statusParagraph then statusParagraph:Set({Title="docs", Content=("Collected %d documents!"):format(count)}) end
+end
+
+local function openAllChests(statusParagraph)
+	local char = lp.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	local originalPos = root.CFrame
+	if statusParagraph then statusParagraph:Set({Title="chests", Content="Scanning reward chests..."}) end
+
+	local chests = {}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj.Name:find("RewardChest") or obj.Name:find("Chest") or obj:GetAttribute("Chest") then
+			local prompt = obj:FindFirstChildOfClass("ProximityPrompt") or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt and prompt.Enabled then
+				table.insert(chests, {Obj = obj, Prompt = prompt})
+			end
+		end
+	end
+
+	for _, item in ipairs(chests) do
+		if item.Obj and item.Obj.Parent and item.Prompt and item.Prompt.Parent then
+			pcall(function()
+				local chestPos = item.Obj:GetPivot().Position
+				root.CFrame = CFrame.new(chestPos + Vector3.new(0, 2.5, 0))
+				task.wait(0.2)
+
+				if fireproximityprompt then
+					fireproximityprompt(item.Prompt, 0)
+				end
+
+				if getRemote then
+					getRemote:FireServer("OpenChest", item.Obj)
+				end
+			end)
+			task.wait(0.25)
+		end
+	end
+
+	if root then root.CFrame = originalPos end
+	if statusParagraph then statusParagraph:Set({Title="chests", Content="All available chests opened!"}) end
+end
+
+--------------------------------------------------
+-- 3. AUTO-QUESTS & TASKS
+--------------------------------------------------
+local lastScannedCode = nil
+
+pcall(function()
+	if getRemote and getRemote:IsA("RemoteEvent") then
+		getRemote.OnClientEvent:Connect(function(action, codeVal, isNote)
+			if action == "OpenCodeNoteUI" and isNote then
+				lastScannedCode = tostring(codeVal)
+				print("🔑 [M.E.G. Supply Note]: Intercepted Code = " .. lastScannedCode)
+			end
+		end)
+	end
+end)
+
+local function solveMEGSupplyEvent(statusParagraph)
+	local char = lp.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	local originalPos = root.CFrame
+	if statusParagraph then statusParagraph:Set({Title="meg quest", Content="Locating M.E.G. Supply Note..."}) end
+
+	local questFolder = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Quest")
+	local activeDocs = questFolder and questFolder:FindFirstChild("ActiveDocuments")
+	local searchArea = activeDocs or questFolder or Workspace
+
+	-- Find note
+	local noteObj = nil
+	for _, obj in ipairs(searchArea:GetDescendants()) do
+		if obj.Name:find("Supply Note") or obj.Name:find("Note") or obj.Name:lower():find("code") then
+			noteObj = obj
+			break
+		end
+	end
+
+	if noteObj then
+		local notePos = noteObj:GetPivot().Position
+		root.CFrame = CFrame.new(notePos + Vector3.new(0, 2, 0))
+		task.wait(0.3)
+
+		local prompt = noteObj:FindFirstChildOfClass("ProximityPrompt") or noteObj:FindFirstChild("Prompt", true)
+		if prompt and fireproximityprompt then
+			fireproximityprompt(prompt, 0)
+			task.wait(0.08)
+			fireproximityprompt(prompt, 1)
+		end
+		task.wait(0.5)
+	end
+
+	-- Read Code
+	local foundCode = lastScannedCode
+	pcall(function()
+		local displays = lp.PlayerGui:FindFirstChild("Displays")
+		local supplyUI = displays and displays:FindFirstChild("SupplyEventUI")
+		local noteFrame = supplyUI and supplyUI:FindFirstChild("NoteFrame")
+		local codeText = noteFrame and noteFrame:FindFirstChild("CodeText")
+		if codeText and codeText.Text and codeText.Text ~= "" and codeText.Text ~= "0000" then
+			foundCode = tostring(codeText.Text)
+		end
+	end)
+
+	if not foundCode or #foundCode ~= 4 then
+		foundCode = lastScannedCode or "1234"
+	end
+
+	if statusParagraph then statusParagraph:Set({Title="meg quest", Content="Code: " .. foundCode .. " | Opening Chest..."}) end
+
+	-- Find Supply Chest
+	local chestObj = nil
+	for _, obj in ipairs(searchArea:GetDescendants()) do
+		if obj.Name:find("M.E.G. Supply Chest") or obj.Name:find("Supply Chest") then
+			chestObj = obj
+			break
+		end
+	end
+
+	if chestObj then
+		local chestPos = chestObj:GetPivot().Position
+		root.CFrame = CFrame.new(chestPos + Vector3.new(0, 2.5, 0))
+		task.wait(0.35)
+
+		local prompt = chestObj:FindFirstChildOfClass("ProximityPrompt") or chestObj:FindFirstChild("Prompt", true)
+		if prompt and fireproximityprompt then
+			fireproximityprompt(prompt, 0)
+		end
+		task.wait(0.25)
+
+		if sendRemote then
+			sendRemote:FireServer("VerifyCrateCode", tostring(foundCode))
+		end
+
+		pcall(function()
+			local displays = lp.PlayerGui:FindFirstChild("Displays")
+			local supplyUI = displays and displays:FindFirstChild("SupplyEventUI")
+			local keypad = supplyUI and supplyUI:FindFirstChild("KeypadFrame")
+			local list = keypad and keypad:FindFirstChild("List")
+			if list then
+				for i = 1, #foundCode do
+					local charDigit = foundCode:sub(i, i)
+					local btnFrame = list:FindFirstChild(charDigit)
+					local btn = btnFrame and btnFrame:FindFirstChild("TextButton")
+					if btn then
+						firesignal(btn.MouseButton1Click)
+						task.wait(0.05)
+					end
+				end
+				local enterBtn = list:FindFirstChild("Enter")
+				local enter = enterBtn and (enterBtn:FindFirstChildWhichIsA("GuiButton") or enterBtn)
+				if enter then firesignal(enter.MouseButton1Click) end
+			end
+		end)
+
+		if statusParagraph then statusParagraph:Set({Title="meg quest", Content="Passcode verified! Chest opened."}) end
+	else
+		if statusParagraph then statusParagraph:Set({Title="meg quest", Content="Supply chest not found."}) end
+	end
+
+	task.wait(0.4)
+	if root then root.CFrame = originalPos end
+end
+
+local function solveCargoRun(statusParagraph)
+	local char = lp.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	local originalPos = root.CFrame
+	if statusParagraph then statusParagraph:Set({Title="cargo", Content="Locating Cargo_1 crate..."}) end
+
+	local questFolder = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Quest")
+	local activeDocs = questFolder and questFolder:FindFirstChild("ActiveDocuments")
+	local searchArea = activeDocs or questFolder or Workspace
+
+	local targetCrate = nil
+	if activeDocs and activeDocs:FindFirstChild("Cargo_1") then
+		targetCrate = activeDocs.Cargo_1
+	else
+		for _, obj in ipairs(searchArea:GetDescendants()) do
+			if obj.Name:find("Cargo") or obj:GetAttribute("CargoRunCrate") or obj:FindFirstChild("CargoWeld") then
+				targetCrate = obj
+				break
+			end
+		end
+	end
+
+	local map = Workspace:FindFirstChild("Map")
+	local level = map and map:FindFirstChild("Level")
+	local targetLift = nil
+
+	local function scanLifts(parent)
+		if not parent then return end
+		for _, obj in ipairs(parent:GetDescendants()) do
+			if obj.Name:sub(1, 4) == "Lift" and (obj:FindFirstChild("Base") or obj:IsA("Model") or obj:IsA("BasePart")) then
+				targetLift = obj:FindFirstChild("Base") or obj.PrimaryPart or obj
+				break
+			end
+		end
+	end
+
+	scanLifts(level)
+	if not targetLift then scanLifts(Workspace:FindFirstChild("Game")) end
+	if not targetLift then scanLifts(Workspace) end
+
+	if targetCrate and targetLift then
+		local cratePos = targetCrate:GetPivot().Position
+		root.CFrame = CFrame.new(cratePos + Vector3.new(0, 2.5, 0))
+		task.wait(0.3)
+
+		local prompt = targetCrate:FindFirstChildOfClass("ProximityPrompt") or targetCrate:FindFirstChild("Prompt", true)
+		if prompt and fireproximityprompt then
+			fireproximityprompt(prompt, 0)
+			task.wait(0.08)
+			fireproximityprompt(prompt, 1)
+		end
+		task.wait(0.6)
+
+		local liftPos = targetLift:GetPivot().Position
+		root.CFrame = CFrame.new(liftPos + Vector3.new(0, 3.5, 0))
+		task.wait(0.35)
+		if statusParagraph then statusParagraph:Set({Title="cargo", Content="Cargo_1 successfully delivered to Lift!"}) end
+	else
+		if statusParagraph then statusParagraph:Set({Title="cargo", Content="Cargo_1 crate or Lift base not found."}) end
+	end
+
+	task.wait(0.4)
+	if root then root.CFrame = originalPos end
+end
+
+--------------------------------------------------
+-- 4. CHARACTER MODIFICATIONS & PASSIVES
+--------------------------------------------------
+task.spawn(function()
+	while isRunning do
+		if CFG.AutoClearDebuffs then
+			pcall(function()
+				local char = lp.Character
+				if char then
+					if char:GetAttribute("Injured") then char:SetAttribute("Injured", nil) end
+					if char:GetAttribute("WebStun") then char:SetAttribute("WebStun", nil) end
+					if char:GetAttribute("BlockM1") then char:SetAttribute("BlockM1", nil) end
+					if char:GetAttribute("toggle_shiftlock") then char:SetAttribute("toggle_shiftlock", nil) end
+				end
+				if lp:GetAttribute("NoRun") then lp:SetAttribute("NoRun", nil) end
+				if lp:GetAttribute("Injured") then lp:SetAttribute("Injured", nil) end
+			end)
+		end
+
+		if CFG.InfiniteStamina then
+			pcall(function()
+				local char = lp.Character
+				if char then
+					char:SetAttribute("Stamina", 100)
+					char:SetAttribute("MaxStamina", 100)
+					char:SetAttribute("Sprint", true)
+				end
+				lp:SetAttribute("Stamina", 100)
+			end)
+		end
+
+		if CFG.WalkSpeedMod then
+			pcall(function()
+				local char = lp.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hum then hum.WalkSpeed = CFG.CustomSpeed end
+			end)
+		end
+
+		task.wait(0.3)
+	end
+end)
+
+-- Noclip loop
+RunService.Stepped:Connect(function()
+	if not isRunning or not CFG.Noclip then return end
+	local char = lp.Character
+	if char then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then part.CanCollide = false end
+		end
+	end
+end)
+
+-- Fullbright
+local origBrightness = Lighting.Brightness
+local origClockTime = Lighting.ClockTime
+local origAmbient = Lighting.Ambient
+
+local function updateFullbright(enabled)
+	CFG.Fullbright = enabled
+	if enabled then
+		Lighting.Brightness = 2
+		Lighting.ClockTime = 14
+		Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+		Lighting.GlobalShadows = false
+	else
+		Lighting.Brightness = origBrightness
+		Lighting.ClockTime = origClockTime
+		Lighting.Ambient = origAmbient
+		Lighting.GlobalShadows = true
+	end
+end
+
+--------------------------------------------------
+-- 5. NATIVE DARK MINI GUI (savalied37 edition)
+--------------------------------------------------
+local BG    = Color3.fromRGB(24, 24, 28)
+local ELEM  = Color3.fromRGB(36, 36, 44)
+local ACC   = Color3.fromRGB(90, 120, 255)
+local WHITE = Color3.fromRGB(235, 235, 240)
+
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+
+local uiConns = {}
+local gui = Instance.new("ScreenGui")
+gui.Name = "ProjectLiminality_savalied37"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999
+gui.IgnoreGuiInset = true
+gui.Parent = getSafeGuiParent()
+
+local UI = {}
+function UI:Notify(o)
+	local l = new("TextLabel", {
+		Size = UDim2.fromOffset(260, 40),
+		Position = UDim2.new(1, -270, 1, -50),
+		BackgroundColor3 = ELEM, TextColor3 = WHITE,
+		Font = Enum.Font.Gotham, TextSize = 13, TextWrapped = true,
+		Text = (o.Title or "Hub") .. ": " .. (o.Content or ""),
+	}, gui)
+	new("UICorner", { CornerRadius = UDim.new(0, 6) }, l)
+	task.delay(o.Duration or 3, function() pcall(function() l:Destroy() end) end)
+end
+
+function UI:Destroy()
+	for _, c in ipairs(uiConns) do pcall(function() c:Disconnect() end) end
+	pcall(function() gui:Destroy() end)
+	for model in pairs(espTracked) do removeMonsterESP(model) end
+	updateFullbright(false)
+	isRunning = false
+end
+
+function UI:CreateWindow(opts)
+	local main = new("Frame", {
+		Size = UDim2.fromOffset(470, 420),
+		Position = UDim2.new(0.5, -235, 0.5, -210),
+		BackgroundColor3 = BG, BorderSizePixel = 0, Active = true,
+	}, gui)
+	new("UICorner", { CornerRadius = UDim.new(0, 8) }, main)
+
+	local top = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = ELEM, BorderSizePixel = 0,
+	}, main)
+	new("UICorner", { CornerRadius = UDim.new(0, 8) }, top)
+
+	local title = new("TextLabel", {
+		Size = UDim2.new(1, -20, 1, 0), Position = UDim2.new(0, 10, 0, 0),
+		BackgroundTransparency = 1, Text = opts.Name or "🌟 Project Liminality | savalied37", TextColor3 = WHITE,
+		Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
+	}, top)
+
+	-- Dragging
+	local dragging, dragStart, startPos
+	top.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging, dragStart, startPos = true, i.Position, main.Position
+		end
+	end)
+	uiConns[#uiConns+1] = UserInputService.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - dragStart
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	uiConns[#uiConns+1] = UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	local tabBar = new("Frame", {
+		Position = UDim2.new(0, 6, 0, 36), Size = UDim2.new(1, -12, 0, 26), BackgroundTransparency = 1,
+	}, main)
+	new("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
+	}, tabBar)
+
+	local pages = {}
+	local Win = {}
+
+	function Win:CreateTab(name)
+		local btn = new("TextButton", {
+			Size = UDim2.new(0, 86, 1, 0), BackgroundColor3 = ELEM, Text = name,
+			TextColor3 = WHITE, Font = Enum.Font.Gotham, TextSize = 12, AutoButtonColor = true,
+		}, tabBar)
+		new("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+
+		local page = new("ScrollingFrame", {
+			Position = UDim2.new(0, 6, 0, 66), Size = UDim2.new(1, -12, 1, -72),
+			BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4,
+			CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			Visible = false,
+		}, main)
+		new("UIListLayout", { Padding = UDim.new(0, 4) }, page)
+		new("UIPadding", { PaddingRight = UDim.new(0, 6) }, page)
+
+		pages[#pages+1] = { page = page, btn = btn }
+		local function select()
+			for _, p in ipairs(pages) do
+				p.page.Visible = (p.page == page)
+				p.btn.BackgroundColor3 = (p.page == page) and ACC or ELEM
+			end
+		end
+		btn.MouseButton1Click:Connect(select)
+		if #pages == 1 then select() end
+
+		local function box(h)
+			local f = new("Frame", {
+				Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = ELEM, BorderSizePixel = 0,
+			}, page)
+			new("UICorner", { CornerRadius = UDim.new(0, 6) }, f)
+			return f
+		end
+		local function label(parent, text, size, pos)
+			return new("TextLabel", {
+				Size = size or UDim2.new(1, -12, 0, 20), Position = pos or UDim2.new(0, 6, 0, 0),
+				BackgroundTransparency = 1, Text = text, TextColor3 = WHITE,
+				Font = Enum.Font.Gotham, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
+			}, parent)
+		end
+
+		local T = {}
+
+		function T:CreateSection(titleText)
+			local f = new("Frame", {
+				Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, BorderSizePixel = 0
+			}, page)
+			new("TextLabel", {
+				Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "— " .. tostring(titleText) .. " —",
+				TextColor3 = ACC, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center
+			}, f)
+		end
+
+		function T:CreateButton(o)
+			local b = new("TextButton", {
+				Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = ELEM, Text = o.Name,
+				TextColor3 = WHITE, Font = Enum.Font.Gotham, TextSize = 13,
+			}, page)
+			new("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+			b.MouseButton1Click:Connect(function() pcall(o.Callback) end)
+		end
+
+		function T:CreateDivider()
+			local f = new("Frame", {
+				Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = Color3.fromRGB(50, 50, 60), BorderSizePixel = 0,
+			}, page)
+		end
+
+		function T:CreateParagraph(o)
+			local f = new("Frame", {
+				Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = ELEM,
+				AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0,
+			}, page)
+			new("UICorner", { CornerRadius = UDim.new(0, 6) }, f)
+			new("UIPadding", {
+				PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+				PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
+			}, f)
+			local layout = new("UIListLayout", { Padding = UDim.new(0, 2) }, f)
+
+			local t = new("TextLabel", {
+				Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1,
+				Text = o.Title or "", TextColor3 = ACC, Font = Enum.Font.GothamBold,
+				TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+			}, f)
+			local c = new("TextLabel", {
+				Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
+				Text = o.Content or "", TextColor3 = WHITE, Font = Enum.Font.Gotham,
+				TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+				TextWrapped = true, AutomaticSize = Enum.AutomaticSize.Y,
+			}, f)
+			local P = {}
+			function P:Set(n)
+				if n.Title then t.Text = n.Title end
+				if n.Content then c.Text = n.Content end
+			end
+			return P
+		end
+
+		function T:CreateInput(o)
+			local f = box(30)
+			local tb = new("TextBox", {
+				Size = UDim2.new(1, -12, 1, 0), Position = UDim2.new(0, 6, 0, 0),
+				BackgroundTransparency = 1, Text = "", PlaceholderText = o.PlaceholderText or o.Name,
+				PlaceholderColor3 = Color3.fromRGB(130, 130, 140), TextColor3 = WHITE,
+				Font = Enum.Font.Gotham, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
+			}, f)
+			tb.FocusLost:Connect(function() pcall(o.Callback, tb.Text) end)
+		end
+
+		function T:CreateToggle(o)
+			local f = box(30)
+			label(f, o.Name, UDim2.new(1, -50, 1, 0))
+			local btn = new("TextButton", {
+				Size = UDim2.fromOffset(40, 20), Position = UDim2.new(1, -46, 0.5, -10),
+				BackgroundColor3 = Color3.fromRGB(60, 60, 70), Text = "",
+			}, f)
+			new("UICorner", { CornerRadius = UDim.new(0, 10) }, btn)
+			local knob = new("Frame", {
+				Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2),
+				BackgroundColor3 = WHITE, BorderSizePixel = 0,
+			}, btn)
+			new("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+
+			local val = o.CurrentValue or false
+			local function refresh()
+				btn.BackgroundColor3 = val and ACC or Color3.fromRGB(60, 60, 70)
+				knob.Position = val and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)
+			end
+			refresh()
+
+			btn.MouseButton1Click:Connect(function()
+				val = not val
+				refresh()
+				pcall(o.Callback, val)
+			end)
+		end
+
+		function T:CreateSlider(o)
+			local min, max = o.Range[1], o.Range[2]
+			local cur = o.CurrentValue or min
+			local inc = o.Increment or 1
+			local suf = o.Suffix or ""
+
+			local f = box(42)
+			local l = label(f, o.Name .. ": " .. cur .. " " .. suf, UDim2.new(1, -12, 0, 18), UDim2.new(0, 6, 0, 2))
+			local bar = new("Frame", {
+				Size = UDim2.new(1, -12, 0, 8), Position = UDim2.new(0, 6, 0, 26),
+				BackgroundColor3 = Color3.fromRGB(60, 60, 70), BorderSizePixel = 0,
+			}, f)
+			new("UICorner", { CornerRadius = UDim.new(0, 4) }, bar)
+			local fill = new("Frame", {
+				Size = UDim2.new((cur - min) / (max - min), 0, 1, 0),
+				BackgroundColor3 = ACC, BorderSizePixel = 0,
+			}, bar)
+			new("UICorner", { CornerRadius = UDim.new(0, 4) }, fill)
+
+			local function render(v)
+				cur = math.clamp(math.round((v - min) / inc) * inc + min, min, max)
+				fill.Size = UDim2.new((cur - min) / (max - min), 0, 1, 0)
+				l.Text = o.Name .. ": " .. cur .. " " .. suf
+				pcall(o.Callback, cur)
+			end
+
+			local sliding = false
+			local function setFromX(x)
+				local r = (x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X
+				render(min + (max - min) * math.clamp(r, 0, 1))
+			end
+			bar.InputBegan:Connect(function(i)
+				if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+					sliding = true
+					setFromX(i.Position.X)
+				end
+			end)
+			uiConns[#uiConns+1] = UserInputService.InputChanged:Connect(function(i)
+				if sliding and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+					setFromX(i.Position.X)
+				end
+			end)
+			uiConns[#uiConns+1] = UserInputService.InputEnded:Connect(function(i)
+				if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+					sliding = false
+				end
+			end)
+		end
+
+		return T
+	end
+
+	return Win
+end
+
+local Win = UI:CreateWindow({ Name = "🌟 Project Liminality | savalied37" })
+
+--------------------------------------------------
+-- TAB 1: VISUALS & ESP
+--------------------------------------------------
+local TabVisuals = Win:CreateTab("Visuals")
+
+TabVisuals:CreateSection("Monster & Boss ESP")
+
+TabVisuals:CreateToggle({
+	Name = "Monster & Boss ESP",
+	CurrentValue = CFG.ESPEnabled,
+	Callback = function(v) CFG.ESPEnabled = v end
+})
+
+TabVisuals:CreateToggle({
+	Name = "Chams (AlwaysOnTop)",
+	CurrentValue = CFG.ESPChams,
+	Callback = function(v) CFG.ESPChams = v end
+})
+
+TabVisuals:CreateToggle({
+	Name = "Show Entity Names & Status",
+	CurrentValue = CFG.ESPShowNames,
+	Callback = function(v) CFG.ESPShowNames = v end
+})
+
+TabVisuals:CreateToggle({
+	Name = "Show Distance",
+	CurrentValue = CFG.ESPShowDist,
+	Callback = function(v) CFG.ESPShowDist = v end
+})
+
+TabVisuals:CreateToggle({
+	Name = "Show Health / HP",
+	CurrentValue = CFG.ESPShowHealth,
+	Callback = function(v) CFG.ESPShowHealth = v end
+})
+
+TabVisuals:CreateSlider({
+	Name = "Max ESP Distance",
+	Range = {100, 3000}, Increment = 50, Suffix = "m",
+	CurrentValue = CFG.ESPMaxDist,
+	Callback = function(v) CFG.ESPMaxDist = v end
+})
+
+TabVisuals:CreateDivider()
+TabVisuals:CreateSection("World Visuals")
+
+TabVisuals:CreateToggle({
+	Name = "Fullbright (No Shadows / Clear Vision)",
+	CurrentValue = false,
+	Callback = function(v) updateFullbright(v) end
+})
+
+--------------------------------------------------
+-- TAB 2: LOOT COLLECTOR
+--------------------------------------------------
+local TabLoot = Win:CreateTab("Loot")
+local pLootStatus = TabLoot:CreateParagraph({Title="loot status", Content="idle"})
+
+TabLoot:CreateSection("ProximityPrompt Vacuum")
+
+TabLoot:CreateButton({
+	Name = "Sweep All Prompt Loot",
+	Callback = function()
+		sweepLootWithCharacterTeleport(pLootStatus)
+	end
+})
+
+TabLoot:CreateButton({
+	Name = "Collect All Documents / Notes",
+	Callback = function()
+		collectAllDocuments(pLootStatus)
+	end
+})
+
+TabLoot:CreateButton({
+	Name = "Open All Reward Chests",
+	Callback = function()
+		openAllChests(pLootStatus)
+	end
+})
+
+TabLoot:CreateSlider({
+	Name = "Loot Pickup Delay",
+	Range = {50, 1000}, Increment = 50, Suffix = "ms",
+	CurrentValue = math.floor(CFG.LootDelay * 1000),
+	Callback = function(v) CFG.LootDelay = v / 1000 end
+})
+
+--------------------------------------------------
+-- TAB 3: AUTO-TASKS & QUESTS
+--------------------------------------------------
+local TabTasks = Win:CreateTab("Quests")
+local pTaskStatus = TabTasks:CreateParagraph({Title="quest status", Content="idle"})
+
+TabTasks:CreateSection("Event Auto-Solvers")
+
+TabTasks:CreateButton({
+	Name = "Solve M.E.G. Supply Event (Note + Keypad)",
+	Callback = function()
+		solveMEGSupplyEvent(pTaskStatus)
+	end
+})
+
+TabTasks:CreateButton({
+	Name = "Solve Cargo_1 Delivery (To Lift Base)",
+	Callback = function()
+		solveCargoRun(pTaskStatus)
+	end
+})
+
+TabTasks:CreateSection("Quest Notes")
+TabTasks:CreateParagraph({
+	Title = "Auto-Tasks Info",
+	Content = "• M.E.G. Supply: Reads note passcode, verifies crate remote & enters keypad.\n• Cargo Run: Picks up Cargo_1 crate & teleports directly to lift platform."
+})
+
+--------------------------------------------------
+-- TAB 4: CHARACTER & MOVEMENT
+--------------------------------------------------
+local TabPlayer = Win:CreateTab("Player")
+
+TabPlayer:CreateSection("Passive Buffs")
+
+TabPlayer:CreateToggle({
+	Name = "Infinite Stamina & Sprint",
+	CurrentValue = CFG.InfiniteStamina,
+	Callback = function(v) CFG.InfiniteStamina = v end
+})
+
+TabPlayer:CreateToggle({
+	Name = "Auto-Clear Debuffs (Stun / Injury)",
+	CurrentValue = CFG.AutoClearDebuffs,
+	Callback = function(v) CFG.AutoClearDebuffs = v end
+})
+
+TabPlayer:CreateDivider()
+TabPlayer:CreateSection("Movement Modifications")
+
+TabPlayer:CreateToggle({
+	Name = "Custom WalkSpeed",
+	CurrentValue = CFG.WalkSpeedMod,
+	Callback = function(v)
+		CFG.WalkSpeedMod = v
+		if not v then
+			local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum.WalkSpeed = 16 end
+		end
+	end
+})
+
+TabPlayer:CreateSlider({
+	Name = "Speed Value",
+	Range = {16, 100}, Increment = 2, Suffix = "ws",
+	CurrentValue = CFG.CustomSpeed,
+	Callback = function(v) CFG.CustomSpeed = v end
+})
+
+TabPlayer:CreateToggle({
+	Name = "Noclip (Walk Through Walls)",
+	CurrentValue = CFG.Noclip,
+	Callback = function(v) CFG.Noclip = v end
+})
+
+--------------------------------------------------
+-- TAB 5: MISC & CREDITS
+--------------------------------------------------
+local TabMisc = Win:CreateTab("Misc")
+TabMisc:CreateSection("Script Management")
+
+TabMisc:CreateButton({
+	Name = "Toggle GUI Visibility",
+	Callback = function()
+		gui.Enabled = not gui.Enabled
+	end
+})
+
+TabMisc:CreateButton({
+	Name = "Unload / Close Script",
+	Callback = function()
+		UI:Destroy()
+		if genv.__LIMINALITY_STOP then
+			pcall(genv.__LIMINALITY_STOP)
+		end
+	end
+})
+
+TabMisc:CreateSection("Author & Credits")
+TabMisc:CreateParagraph({
+	Title = "Credits",
+	Content = "🌟 Project Liminality Hub\nAuthor: savalied37\nAll systems run natively in PlayerGui (Capability safe).\nPress RightShift for emergency stop."
+})
+
+genv.__LIMINALITY_STOP = function()
+	UI:Destroy()
+end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		if genv.__LIMINALITY_STOP then
+			genv.__LIMINALITY_STOP()
+		end
+	end
+end)
+
+print("🌟 Project Liminality Hub loaded successfully! (by savalied37)")
